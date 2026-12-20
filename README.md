@@ -1,0 +1,183 @@
+# PHP-FPM Docker image
+
+An Alpine-based PHP-FPM image with Composer and configurable extensions. Built from the
+[official PHP image](https://hub.docker.com/_/php) for `linux/amd64` and
+`linux/arm64`. Supported PHP minor versions are 8.2, 8.3, 8.4 and 8.5.
+
+The image is not yet released; the published tags below describe the intended
+workflow output.
+
+## Getting started
+
+Install [Docker](https://docs.docker.com/get-docker/), then
+build and inspect an image on the local machine:
+
+```sh
+sh build.sh 8.5
+docker run --rm local/php:8.5 php -v
+docker run --rm local/php:8.5 php -m
+docker run --rm local/php:8.5 composer --version
+```
+
+The default command runs PHP-FPM on port `9000`, with `/var/www/html` as the
+working directory. PHP-FPM uses FastCGI rather than HTTP. Put a web server such as
+NGINX in front of it and do not expose the FPM port directly to the internet.
+
+### Docker Compose
+
+After building `local/php:8.5`, a PHP service can be configured as follows:
+
+```yaml
+services:
+  php:
+    image: local/php:8.5
+    working_dir: /var/www/html
+    environment:
+      PHP_ENABLED_EXTENSIONS: "apcu gd gmp intl pdo_mysql pdo_pgsql redis sodium xdebug"
+      PHP_MEMORY_LIMIT: 256M
+      PHP_UPLOAD_MAX_FILESIZE: 32M
+    volumes:
+      - .:/var/www/html
+```
+
+Connect a web server on the same network to `php:9000`. The web server
+and PHP container must use matching file paths for application files.
+
+## Configuration
+
+The entrypoint uses `php.ini-production` and generates configuration in a
+temporary directory at startup. An unavailable or unloadable requested
+extension causes startup to fail.
+
+| Variable | Description |
+| --- | --- |
+| `PHP_ENABLED_EXTENSIONS` | Space-separated list replacing the default extension list; unset or empty uses the defaults |
+| `PHP_MEMORY_LIMIT` | PHP `memory_limit`, for example `256M` |
+| `PHP_SHORT_OPEN_TAG` | PHP `short_open_tag`, for example `On` |
+| `PHP_UPLOAD_MAX_FILESIZE` | PHP `upload_max_filesize`, for example `32M` |
+| `PHP_MAX_EXECUTION_TIME` | PHP `max_execution_time` in seconds |
+| `PHP_MAX_INPUT_TIME` | PHP `max_input_time` in seconds |
+| `PHP_MAX_INPUT_VARS` | PHP `max_input_vars` |
+| `PHP_DISPLAY_ERRORS` | PHP `display_errors`, for example `Off` |
+| `PHP_POST_MAX_SIZE` | PHP `post_max_size`, for example `32M` |
+| `PHP_ALLOW_URL_FOPEN` | PHP `allow_url_fopen`, for example `On` |
+| `PHP_DISPLAY_STARTUP_ERRORS` | PHP `display_startup_errors`, for example `Off` |
+| `PM_MAX_CHILDREN` | Positive integer for the FPM pool's `pm.max_children` when starting `php-fpm` |
+
+Values are validated before being written to configuration. For example:
+
+```sh
+docker run --rm \
+  -e "PHP_ENABLED_EXTENSIONS=apcu gd gmp intl pdo_mysql pdo_pgsql redis sodium xdebug" \
+  local/php:8.5 php -m
+```
+
+### Extensions
+
+By default, the image enables `apcu`, `gd`, `gmp`, `intl`, `opcache`,
+`pdo_mysql`, `pdo_pgsql`, `redis`, and `sodium`.
+
+Additional installed extensions include `amqp`, `bcmath`, `exif`, `ldap`,
+`memcached`, `mongodb`, `mysqli`, `soap`, `sockets`, `xdebug`, `yaml`, and `zip`. PHP
+also provides built-in extensions. Use `PHP_ENABLED_EXTENSIONS` to select
+installed extensions explicitly. Built-in extensions cannot be unloaded.
+PHP 8.5's built-in OPcache is an exception: omitting it from the list sets
+`opcache.enable=0` instead.
+
+When OPcache is enabled, `opcache.validate_timestamps` is off; restart PHP-FPM
+after deploying changed PHP files. Selecting Xdebug enables debug mode and
+starts debugging with each request by default.
+
+Custom files mounted in `/usr/local/etc/php/conf.d` are retained. The entrypoint
+does not remove extensions loaded by those files.
+
+### Alpine and non-root use
+
+Alpine uses musl rather than glibc and provides BusyBox shell utilities. Check
+that native binaries and scripts are compatible. Alpine's `www-data` user has
+UID and GID `82`, which may affect access to bind-mounted files. Non-root
+startup requires a writable temporary directory for generated configuration.
+
+## Tags
+
+After publication, the intended tags for each supported PHP version are:
+
+- Minor version: `X.Y`
+- Full PHP release: `X.Y.Z`
+- `latest`: the latest successful build of the newest supported PHP version
+  (currently `8.5`)
+
+Tags are mutable. For reproducible deployments, use a published
+manifest digest:
+
+```text
+luxurydab/php@sha256:<published-manifest-digest>
+```
+
+PHP 8.2 reaches upstream security end of life on 2026-12-31; image availability
+does not imply upstream security support. See the [PHP support schedule](https://www.php.net/supported-versions.php).
+
+## Building and testing
+
+Select any version from `versions.env`:
+
+```sh
+sh build.sh 8.5
+sh tests/smoke.sh local/php:8.5 8.5
+```
+
+Pass an optional second argument to `build.sh` to choose another image tag.
+Local builds use the host's default platform; the multi-architecture images are
+assembled by CI.
+
+The smoke tests exercise extension loading, runtime settings, non-root startup,
+Composer, PHP-FPM and an NGINX-to-FPM request. They require a running Docker
+daemon and use an NGINX Alpine image.
+
+PHP base images use floating minor-version tags, so each build pulls the latest
+available upstream patch release and the Alpine version provided by the official
+PHP image. The Composer 2 image also floats. Each PECL extension is pinned by
+version and SHA-256 in `versions.env`. The build verifies the downloaded archive
+before extraction. When updating a version, cross-check the exact PECL archive
+against a publisher release or independent distribution checksum and update
+both pins together. The initial pins were checked against FreeBSD Ports
+`distinfo` (Redis, APCu, AMQP, YAML, Memcached), the MongoDB driver's GitHub
+release asset digest, and the matching archive from xdebug.org.
+Alpine packages are resolved at build time.
+
+## CI and publishing
+
+GitHub Actions builds and tests each version on native AMD64 and ARM64
+runners. Pull requests build and test without registry credentials. Default
+branch pushes, scheduled runs, and manual dispatches can publish after both
+platforms pass. Before promotion, the workflow checks that the PHP and Alpine
+releases match across both tested platform images.
+Scheduled builds bypass the build cache for Alpine package updates.
+
+For each version, the workflow pushes tested platform images to staging tags,
+checks the combined multi-architecture manifest, then promotes version tags.
+The highest PHP version in `versions.env` also receives `latest`.
+It also uploads per-platform SBOMs and vulnerability reports and publishes
+per-platform provenance. The vulnerability scan reports findings but does not
+fail the build. Publishing requires a `production` environment with
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets; configure environment
+protection rules in GitHub if approval is required.
+
+To scan a local image independently, install [Trivy](https://aquasecurity.github.io/trivy/)
+and run:
+
+```sh
+trivy image local/php:8.5
+```
+
+## Contributing
+
+Issues and pull requests are welcome. For changes to image behavior, build and
+run the smoke tests for the affected PHP versions and describe the validation
+performed in the pull request.
+
+## License
+
+[MIT](LICENSE)
+
+The [Docker Hub description](README-DOCKERHUB.md) is maintained separately.

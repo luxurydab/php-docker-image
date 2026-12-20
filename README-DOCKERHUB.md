@@ -1,0 +1,129 @@
+# PHP-FPM
+
+An Alpine-based [PHP-FPM](https://www.php.net/manual/en/install.fpm.php)
+image built from the [official PHP image](https://hub.docker.com/_/php).
+It includes [Composer](https://getcomposer.org/) and configurable PHP extensions.
+
+**Architectures:** `linux/amd64`, `linux/arm64`
+
+**Source and build instructions:**
+[github.com/luxurydab/php-docker-image](https://github.com/luxurydab/php-docker-image)
+
+## Tags
+
+PHP versions `8.2`, `8.3`, `8.4`, and `8.5` are available with these tag
+formats:
+
+- `X.Y` and `X.Y.Z`, for example `8.5` and a specific PHP 8.5 patch release
+- `latest`, the latest successful build of the newest PHP version
+
+Builds use the current official Alpine-based PHP image for each minor version.
+The `X.Y.Z` tags reflect the PHP release in the official PHP images.
+
+Tags are mutable. For a reproducible deployment, pin a published manifest
+digest:
+
+```text
+luxurydab/php@sha256:<published-manifest-digest>
+```
+
+## Usage
+
+Use a version tag to inspect the image:
+
+```sh
+docker run --rm luxurydab/php:8.5 php -v
+docker run --rm luxurydab/php:8.5 php -m
+docker run --rm luxurydab/php:8.5 composer --version
+```
+
+The default command runs PHP-FPM on port `9000`, with `/var/www/html` as the
+working directory. PHP-FPM uses FastCGI rather than HTTP. Put a web server such as
+NGINX in front of it and do not expose the FPM port directly to the internet.
+
+### Docker Compose
+
+```yaml
+services:
+  php:
+    image: luxurydab/php:8.5
+    working_dir: /var/www/html
+    environment:
+      PHP_MEMORY_LIMIT: 256M
+      PHP_POST_MAX_SIZE: 32M
+      PHP_UPLOAD_MAX_FILESIZE: 32M
+    volumes:
+      - .:/var/www/html
+```
+
+Connect a web server on the same network to `php:9000`. Application
+files must be available at matching file paths in both containers.
+
+### Custom image
+
+```dockerfile
+FROM luxurydab/php:8.5
+COPY . /var/www/html
+WORKDIR /var/www/html
+```
+
+## Extensions
+
+By default, the image enables:
+
+`apcu`, `gd`, `gmp`, `intl`, `opcache`, `pdo_mysql`, `pdo_pgsql`, `redis`,
+and `sodium`.
+
+Additional installed extensions are `amqp`, `bcmath`, `exif`, `ldap`,
+`memcached`, `mongodb`, `mysqli`, `soap`, `sockets`, `xdebug`, `yaml`, and `zip`. PHP
+also provides built-in extensions, including PDO. Run `php -m` in the image to
+see the extensions enabled for a given configuration.
+
+Set `PHP_ENABLED_EXTENSIONS` to replace the default list with space-separated
+extension names:
+
+```sh
+docker run --rm \
+  -e "PHP_ENABLED_EXTENSIONS=apcu gd gmp intl pdo_mysql pdo_pgsql redis sodium xdebug" \
+  luxurydab/php:8.5 php -m
+```
+
+An unavailable requested extension causes startup to fail. Built-in extensions
+cannot be unloaded. PHP 8.5's built-in OPcache remains loaded, but
+`opcache.enable` is turned off when it is absent from the selected list.
+When OPcache is enabled, `opcache.validate_timestamps` is off; restart PHP-FPM
+after deploying changed PHP files.
+
+## Environment variables
+
+| Variable | Description | Example |
+| --- | --- | --- |
+| `PHP_ENABLED_EXTENSIONS` | Replace the default extension list | `apcu redis pdo_mysql` |
+| `PHP_MEMORY_LIMIT` | PHP `memory_limit` | `256M` |
+| `PHP_SHORT_OPEN_TAG` | PHP `short_open_tag` | `On` |
+| `PHP_UPLOAD_MAX_FILESIZE` | PHP `upload_max_filesize` | `32M` |
+| `PHP_MAX_EXECUTION_TIME` | PHP `max_execution_time` in seconds | `60` |
+| `PHP_MAX_INPUT_TIME` | PHP `max_input_time` in seconds | `60` |
+| `PHP_MAX_INPUT_VARS` | PHP `max_input_vars` | `1000` |
+| `PHP_DISPLAY_ERRORS` | PHP `display_errors` | `Off` |
+| `PHP_POST_MAX_SIZE` | PHP `post_max_size` | `32M` |
+| `PHP_ALLOW_URL_FOPEN` | PHP `allow_url_fopen` | `On` |
+| `PHP_DISPLAY_STARTUP_ERRORS` | PHP `display_startup_errors` | `Off` |
+| `PM_MAX_CHILDREN` | FPM pool `pm.max_children`; positive integer | `5` |
+
+The image uses `php.ini-production`. Values are validated before use; invalid
+values fail startup. The entrypoint generates configuration in a private temporary
+directory and retains custom files mounted in `/usr/local/etc/php/conf.d`.
+An extension loaded by a mounted configuration file is not removed by the
+entrypoint.
+
+## Alpine and non-root use
+
+Alpine uses musl rather than glibc and provides BusyBox shell utilities. Check
+that native binaries and scripts are compatible. Alpine's `www-data` user has
+UID and GID `82`, which may affect access to bind-mounted files. Non-root
+startup requires a writable temporary directory for generated configuration.
+
+## License
+
+[MIT license](https://github.com/luxurydab/php-docker-image/blob/main/LICENSE).

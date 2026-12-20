@@ -1,0 +1,127 @@
+#!/bin/sh
+set -eu
+set -f
+
+fail() {
+    echo "docker-php-entrypoint: $*" >&2
+    exit 1
+}
+
+defaults='apcu gd gmp intl opcache pdo_mysql pdo_pgsql redis sodium'
+export PHPRC="$PHP_INI_DIR/php.ini-production"
+[ -f "$PHPRC" ] || fail "missing PHP configuration: $PHPRC"
+
+config_dir=$(mktemp -d "${TMPDIR:-/tmp}/php-image.XXXXXXXX")
+export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-$PHP_INI_DIR/conf.d}:$config_dir"
+ini="$config_dir/zz-php-image.ini"
+: > "$ini"
+extension_dir=$(php -n -r 'echo ini_get("extension_dir");')
+enabled=${PHP_ENABLED_EXTENSIONS:-$defaults}
+selected=''
+
+module_name() (
+    name=${1##*/}
+    printf '%s\n' "${name%.so}"
+)
+
+list_has() (
+    needle=$1
+    shift
+    for item do
+        [ "$(module_name "$item")" = "$needle" ] && return 0
+    done
+    return 1
+)
+
+is_builtin() {
+    php -n -r 'exit(extension_loaded($argv[1]) ? 0 : 1);' -- "$1"
+}
+
+for extension in $enabled; do
+    case "$extension" in
+        *[!a-zA-Z0-9_./-]*|'') fail "invalid extension: $extension" ;;
+    esac
+    name=$(module_name "$extension")
+    list_has "$name" $selected && continue
+    selected="$selected $name"
+    if [ "$name" = opcache ] && is_builtin 'Zend OPcache'; then
+        continue
+    fi
+    if is_builtin "$name"; then
+        continue
+    fi
+    case "$extension" in
+        /*) module=$extension ;;
+        *) module="$extension_dir/$name.so" ;;
+    esac
+    [ -f "$module" ] || fail "extension not available: $extension"
+    case "$name" in
+        opcache) printf 'zend_extension=%s\n' "$module" >> "$ini" ;;
+        xdebug) printf 'zend_extension=%s\n' "$module" > "$config_dir/zzz-php-image-xdebug.ini" ;;
+        *) printf 'extension=%s\n' "$module" >> "$ini" ;;
+    esac
+done
+
+if list_has opcache $enabled; then
+    printf '%s\n' 'opcache.enable=1' 'opcache.memory_consumption=256' \
+        'opcache.max_accelerated_files=20000' 'opcache.validate_timestamps=0' >> "$ini"
+elif is_builtin 'Zend OPcache'; then
+    echo 'opcache.enable=0' >> "$ini"
+fi
+if list_has xdebug $enabled; then
+    printf '%s\n' 'xdebug.mode=debug' 'xdebug.client_port=9003' \
+        'xdebug.start_with_request=yes' 'xdebug.discover_client_host=0' >> "$ini"
+fi
+
+write_value() {
+    key=$1 value=$2 kind=$3
+    [ -n "$value" ] || return 0
+    case "$kind:$value" in
+        bool:On|bool:Off|bool:on|bool:off|bool:yes|bool:no|bool:Yes|bool:No|bool:true|bool:false|bool:1|bool:0) ;;
+        number:*)
+            case "$value" in *[!0-9-]*) fail "invalid value for $key: $value" ;; esac
+            printf '%s\n' "$value" | grep -Eq '^-?[0-9]+$' || fail "invalid value for $key: $value" ;;
+        size:*)
+            case "$value" in *[!0-9kKmMgG-]*) fail "invalid value for $key: $value" ;; esac
+            printf '%s\n' "$value" | grep -Eq '^(-1|[0-9]+[kKmMgG]?)$' || fail "invalid value for $key: $value" ;;
+        *) fail "invalid value for $key: $value" ;;
+    esac
+    printf '%s=%s\n' "$key" "$value" >> "$ini"
+}
+write_value memory_limit "${PHP_MEMORY_LIMIT:-}" size
+write_value short_open_tag "${PHP_SHORT_OPEN_TAG:-}" bool
+write_value upload_max_filesize "${PHP_UPLOAD_MAX_FILESIZE:-}" size
+write_value max_execution_time "${PHP_MAX_EXECUTION_TIME:-}" number
+write_value max_input_time "${PHP_MAX_INPUT_TIME:-}" number
+write_value max_input_vars "${PHP_MAX_INPUT_VARS:-}" number
+write_value display_errors "${PHP_DISPLAY_ERRORS:-}" bool
+write_value post_max_size "${PHP_POST_MAX_SIZE:-}" size
+write_value allow_url_fopen "${PHP_ALLOW_URL_FOPEN:-}" bool
+write_value display_startup_errors "${PHP_DISPLAY_STARTUP_ERRORS:-}" bool
+
+if ! XDEBUG_MODE=off php -r '
+    foreach (array_slice($argv, 1) as $name) {
+        $module = $name === "opcache" ? "Zend OPcache" : $name;
+        if (!extension_loaded($module)) {
+            fwrite(STDERR, "extension failed to load: $name\n");
+            exit(1);
+        }
+    }
+' -- $selected; then
+    fail "could not load requested extensions"
+fi
+
+if [ -n "${PM_MAX_CHILDREN:-}" ]; then
+    case "$PM_MAX_CHILDREN" in *[!0-9]*|0*) fail "invalid PM_MAX_CHILDREN: $PM_MAX_CHILDREN" ;; esac
+    printf 'include=/usr/local/etc/php-fpm.conf\n[www]\npm.max_children=%s\n' "$PM_MAX_CHILDREN" > "$config_dir/php-fpm.conf"
+fi
+
+if [ "${1#-}" != "$1" ]; then
+    set -- php-fpm "$@"
+fi
+if [ "${1##*/}" = php-fpm ] && [ -n "${PM_MAX_CHILDREN:-}" ]; then
+    command=$1
+    shift
+    set -- "$command" -y "$config_dir/php-fpm.conf" "$@"
+fi
+exec "$@"

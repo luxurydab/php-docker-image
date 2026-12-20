@@ -1,0 +1,7 @@
+*
+.git
+.github
+!Dockerfile
+!versions.env
+!install-extensions.sh
+!docker-php-entrypoint

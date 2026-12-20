@@ -1,0 +1,205 @@
+name: Build and publish one PHP version
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      publish:
+        required: true
+        type: boolean
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Select base images
+        id: versions
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          . ./versions.env
+          case "$VERSION" in
+            8.2) base=$PHP_8_2_IMAGE ;;
+            8.3) base=$PHP_8_3_IMAGE ;;
+            8.4) base=$PHP_8_4_IMAGE ;;
+            8.5) base=$PHP_8_5_IMAGE ;;
+            *) echo "Unsupported PHP version: $VERSION" >&2; exit 1 ;;
+          esac
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "composer=$COMPOSER_IMAGE" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: local/php:test
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          build-args: |
+            PHP_IMAGE=${{ steps.versions.outputs.base }}
+            COMPOSER_IMAGE=${{ steps.versions.outputs.composer }}
+          cache-from: type=gha,scope=php-${{ inputs.version }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=php-${{ inputs.version }}-${{ matrix.arch }}
+      - name: Test image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          release=$(docker run --rm local/php:test php -r 'echo PHP_VERSION;')
+          case "$release" in
+            "$VERSION".*) ;;
+            *) echo "Unexpected PHP release: $release (expected $VERSION.*)" >&2; exit 1 ;;
+          esac
+          echo "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          sh tests/smoke.sh local/php:test "$VERSION"
+      - name: Save tested image and release metadata
+        if: inputs.publish
+        run: |
+          mkdir image
+          docker save local/php:test -o image/image.tar
+          docker run --rm local/php:test php -r 'echo PHP_VERSION;' > image/php-version
+          docker run --rm local/php:test cat /etc/alpine-release > image/alpine-version
+      - uses: actions/upload-artifact@v7.0.2
+        if: inputs.publish
+        with:
+          name: image-${{ inputs.version }}-${{ matrix.arch }}
+          path: image/
+          compression-level: 0
+          retention-days: 1
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: local/php:test
+          format: cyclonedx
+          output: sbom.json
+          exit-code: '0'
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: local/php:test
+          format: table
+          output: vulnerabilities.txt
+          exit-code: '0'
+          skip-setup-trivy: true
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reports-${{ inputs.version }}-${{ matrix.arch }}
+          path: |
+            sbom.json
+            vulnerabilities.txt
+
+  push-platform:
+    if: inputs.publish
+    needs: build
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: image-${{ inputs.version }}-${{ matrix.arch }}
+          path: image
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push the tested platform image
+        id: push
+        env:
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker load -i image/image.tar
+          tag="luxurydab/php:staging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$VERSION-$ARCH"
+          docker tag local/php:test "$tag"
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er .digest)
+          printf '%s\n' "$digest" > image/digest
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: docker.io/luxurydab/php
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: digest-${{ inputs.version }}-${{ matrix.arch }}
+          path: |
+            image/digest
+            image/php-version
+            image/alpine-version
+          retention-days: 1
+
+  promote:
+    if: inputs.publish
+    needs: push-platform
+    environment: production
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: digest-${{ inputs.version }}-*
+          path: digests
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Assemble, verify and promote
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          amd="digests/digest-$VERSION-amd64"
+          arm="digests/digest-$VERSION-arm64"
+          full=$(cat "$amd/php-version")
+          if [ "$full" != "$(cat "$arm/php-version")" ]; then
+            echo "PHP releases differ between architectures" >&2; exit 1
+          fi
+          case "$full" in "$VERSION".*) ;; *) exit 1 ;; esac
+          alpine_release=$(cat "$amd/alpine-version")
+          if [ "$alpine_release" != "$(cat "$arm/alpine-version")" ]; then
+            echo "Alpine releases differ between architectures" >&2; exit 1
+          fi
+          echo "$alpine_release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          image=docker.io/luxurydab/php
+          staging_tag="$image:staging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$VERSION"
+          docker buildx imagetools create -t "$staging_tag" \
+            "$image@$(cat "$amd/digest")" "$image@$(cat "$arm/digest")"
+          docker buildx imagetools inspect "$staging_tag" --raw | jq -e \
+            '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | (index("amd64") != null and index("arm64") != null)' >/dev/null
+          digest=$(docker buildx imagetools inspect "$staging_tag" --format '{{json .Manifest}}' | jq -er .digest)
+          latest=$(sed -n 's/^PHP_\([0-9][0-9]*\)_\([0-9][0-9]*\)_IMAGE=.*/\1.\2/p' versions.env | sort -V | tail -n 1)
+          if [ -z "$latest" ]; then
+            echo "No PHP versions found in versions.env" >&2; exit 1
+          fi
+          set -- -t "$image:$VERSION" -t "$image:$full"
+          if [ "$VERSION" = "$latest" ]; then
+            set -- "$@" -t "$image:latest"
+          fi
+          docker buildx imagetools create "$@" "$image@$digest"
