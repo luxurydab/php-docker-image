@@ -8,12 +8,22 @@ fail() {
 }
 
 defaults='apcu gd gmp intl opcache pdo_mysql pdo_pgsql redis sodium'
-export PHPRC="$PHP_INI_DIR/php.ini-production"
 [ -f "$PHPRC" ] || fail "missing PHP configuration: $PHPRC"
 
-config_dir=$(mktemp -d "${TMPDIR:-/tmp}/php-image.XXXXXXXX")
-export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-$PHP_INI_DIR/conf.d}:$config_dir"
+config_dir=/tmp/php-image-config
+case ":$PHP_INI_SCAN_DIR:" in
+    *":$config_dir:"*) ;;
+    *) fail "PHP_INI_SCAN_DIR must include $config_dir" ;;
+esac
+if ! mkdir -m 755 "$config_dir" 2>/dev/null; then
+    # A restarted container may already have this directory. Never follow a
+    # link or reuse configuration writable by another user in shared /tmp.
+    [ ! -L "$config_dir" ] && [ -d "$config_dir" ] &&
+        [ "$(stat -c '%u:%a' "$config_dir")" = "$(id -u):755" ] ||
+        fail "cannot safely reuse $config_dir"
+fi
 ini="$config_dir/zz-php-image.ini"
+rm -f "$ini" "$config_dir/zzz-php-image-xdebug.ini" "$config_dir/php-fpm.conf"
 : > "$ini"
 extension_dir=$(php -n -r 'echo ini_get("extension_dir");')
 enabled=${PHP_ENABLED_EXTENSIONS:-$defaults}
@@ -114,6 +124,10 @@ fi
 if [ -n "${PM_MAX_CHILDREN:-}" ]; then
     case "$PM_MAX_CHILDREN" in *[!0-9]*|0*) fail "invalid PM_MAX_CHILDREN: $PM_MAX_CHILDREN" ;; esac
     printf 'include=/usr/local/etc/php-fpm.conf\n[www]\npm.max_children=%s\n' "$PM_MAX_CHILDREN" > "$config_dir/php-fpm.conf"
+    case "$PM_MAX_CHILDREN" in
+        1) printf 'pm.start_servers=1\npm.max_spare_servers=1\n' >> "$config_dir/php-fpm.conf" ;;
+        2) printf 'pm.max_spare_servers=2\n' >> "$config_dir/php-fpm.conf" ;;
+    esac
 fi
 
 if [ "${1#-}" != "$1" ]; then

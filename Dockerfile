@@ -8,6 +8,8 @@ COPY install-extensions.sh /tmp/install-extensions.sh
 RUN sh /tmp/install-extensions.sh && rm /tmp/versions.env /tmp/install-extensions.sh
 
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+ENV PHPRC="${PHP_INI_DIR}/php.ini-production" \
+    PHP_INI_SCAN_DIR="${PHP_INI_DIR}/conf.d:/tmp/php-image-config"
 COPY --chmod=755 docker-php-entrypoint /usr/local/bin/docker-php-entrypoint
 ENTRYPOINT ["docker-php-entrypoint"]
 CMD ["php-fpm"]

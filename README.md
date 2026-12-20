@@ -45,9 +45,9 @@ and PHP container must use matching file paths for application files.
 
 ## Configuration
 
-The entrypoint uses `php.ini-production` and generates configuration in a
-temporary directory at startup. An unavailable or unloadable requested
-extension causes startup to fail.
+PHP-FPM and CLI commands run with `docker compose exec` use the same
+`php.ini-production` and startup-generated configuration. An unavailable or
+unloadable requested extension causes startup to fail.
 
 | Variable | Description |
 | --- | --- |
@@ -89,14 +89,16 @@ after deploying changed PHP files. Selecting Xdebug enables debug mode and
 starts debugging with each request by default.
 
 Custom files mounted in `/usr/local/etc/php/conf.d` are retained. The entrypoint
-does not remove extensions loaded by those files.
+does not remove extensions loaded by those files. If you override
+`PHP_INI_SCAN_DIR`, keep `/tmp/php-image-config` in the scan path.
 
 ### Alpine and non-root use
 
 Alpine uses musl rather than glibc and provides BusyBox shell utilities. Check
 that native binaries and scripts are compatible. Alpine's `www-data` user has
 UID and GID `82`, which may affect access to bind-mounted files. Non-root
-startup requires a writable temporary directory for generated configuration.
+startup requires a writable `/tmp` for generated configuration. For a read-only
+root filesystem, mount a separate tmpfs at `/tmp` for each PHP container.
 
 ## Tags
 
@@ -114,8 +116,10 @@ manifest digest:
 luxurydab/php@sha256:<published-manifest-digest>
 ```
 
-PHP 8.2 reaches upstream security end of life on 2026-12-31; image availability
-does not imply upstream security support. See the [PHP support schedule](https://www.php.net/supported-versions.php).
+PHP 8.2 reaches upstream security end of life on 2026-12-31. Starting
+2027-01-01 UTC its existing tags are archived: they remain pullable, but
+CI no longer updates them, including on manual runs. Local builds and CI
+tests remain available. See the [PHP support schedule](https://www.php.net/supported-versions.php).
 
 ## Building and testing
 
@@ -148,7 +152,8 @@ Alpine packages are resolved at build time.
 ## CI and publishing
 
 GitHub Actions builds and tests each version on native AMD64 and ARM64
-runners. Pull requests build and test without registry credentials. Default
+runners. Pull requests build and test without registry credentials; a new
+revision supersedes only that PR's tests, not another PR or release. Default
 branch pushes, scheduled runs, and manual dispatches can publish after both
 platforms pass. Before promotion, the workflow checks that the PHP and Alpine
 releases match across both tested platform images.

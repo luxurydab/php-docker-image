@@ -20,10 +20,24 @@ permissions:
   attestations: write
 
 jobs:
+  policy:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      publish_82: ${{ steps.cutoff.outputs.publish_82 }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: cutoff
+        run: |
+          eligible=$(sh .github/release-eligible.sh 8.2 "$(date -u +%F)")
+          echo "publish_82=$eligible" >> "$GITHUB_OUTPUT"
+
   version:
+    needs: policy
     concurrency:
-      group: php-release-${{ github.repository }}-${{ matrix.version }}
-      cancel-in-progress: false
+      group: php-${{ github.repository }}-${{ matrix.version }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'release') || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,4 +45,4 @@ jobs:
     uses: ./.github/workflows/version.yml
     with:
       version: ${{ matrix.version }}
-      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (matrix.version != '8.2' || needs.policy.outputs.publish_82 == 'true') }}

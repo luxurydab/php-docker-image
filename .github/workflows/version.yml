@@ -175,6 +175,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -eu
+          # A production approval can outlive the build's eligibility check.
+          eligible=$(sh .github/release-eligible.sh "$VERSION" "$(date -u +%F)")
+          if [ "$eligible" != true ]; then
+            echo "PHP $VERSION is archived; leaving published tags unchanged"
+            exit 0
+          fi
           amd="digests/digest-$VERSION-amd64"
           arm="digests/digest-$VERSION-arm64"
           full=$(cat "$amd/php-version")

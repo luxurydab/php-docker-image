@@ -20,6 +20,9 @@ formats:
 Builds use the current official Alpine-based PHP image for each minor version.
 The `X.Y.Z` tags reflect the PHP release in the official PHP images.
 
+PHP 8.2 tags are archived starting 2027-01-01 UTC, after upstream security
+support ends. Existing tags remain pullable but receive no further updates.
+
 Tags are mutable. For a reproducible deployment, pin a published manifest
 digest:
 
@@ -111,9 +114,11 @@ after deploying changed PHP files.
 | `PHP_DISPLAY_STARTUP_ERRORS` | PHP `display_startup_errors` | `Off` |
 | `PM_MAX_CHILDREN` | FPM pool `pm.max_children`; positive integer | `5` |
 
-The image uses `php.ini-production`. Values are validated before use; invalid
-values fail startup. The entrypoint generates configuration in a private temporary
-directory and retains custom files mounted in `/usr/local/etc/php/conf.d`.
+PHP-FPM and CLI commands run with `docker compose exec` use the same
+`php.ini-production` and startup-generated configuration. Values are validated
+before use; invalid values fail startup. The entrypoint retains custom files
+mounted in `/usr/local/etc/php/conf.d`. If you override `PHP_INI_SCAN_DIR`,
+keep `/tmp/php-image-config` in the scan path.
 An extension loaded by a mounted configuration file is not removed by the
 entrypoint.
 
@@ -122,7 +127,8 @@ entrypoint.
 Alpine uses musl rather than glibc and provides BusyBox shell utilities. Check
 that native binaries and scripts are compatible. Alpine's `www-data` user has
 UID and GID `82`, which may affect access to bind-mounted files. Non-root
-startup requires a writable temporary directory for generated configuration.
+startup requires a writable `/tmp` for generated configuration. For a read-only
+root filesystem, mount a separate tmpfs at `/tmp` for each PHP container.
 
 ## License
 

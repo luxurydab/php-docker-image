@@ -73,6 +73,8 @@ docker run --rm -e PM_MAX_CHILDREN=8 "$image" php-fpm -tt > "$dir/fpm" 2>&1
 grep -E 'pm.max_children = 8' "$dir/fpm" >/dev/null
 docker run --rm --user 82:82 -e PM_MAX_CHILDREN=8 "$image" php-fpm -tt > "$dir/fpm" 2>&1
 grep -E 'pm.max_children = 8' "$dir/fpm" >/dev/null
+docker run --rm -e PM_MAX_CHILDREN=2 "$image" php-fpm -tt > "$dir/fpm" 2>&1
+grep -F 'pm.max_spare_servers = 2' "$dir/fpm" >/dev/null
 docker run --rm --user 82:82 "$image" php -v > "$dir/out" 2> "$dir/stderr"
 test ! -s "$dir/stderr"
 docker create --name "$name-repeat" "$image" php -m >/dev/null
@@ -89,7 +91,7 @@ docker run --rm -e PHP_ENABLED_EXTENSIONS=xdebug -e XDEBUG_MODE=off \
     -v "$dir/conf:/usr/local/etc/php/conf.d" "$image" php -r \
     'exit(ini_get("precision") === "13" ? 0 : 1);'
 test -f "$dir/conf/custom.ini"
-printf '%s\n' '<?php echo "fastcgi-ok";' > "$dir/app/index.php"
+printf '%s\n' '<?php echo basename(php_ini_loaded_file()), ":", (int) extension_loaded("pdo_mysql"), ":", (int) extension_loaded("redis"), ":", ini_get("memory_limit");' > "$dir/app/index.php"
 cat > "$dir/nginx.conf" <<'EOF'
 events {}
 http {
@@ -105,6 +107,7 @@ http {
 EOF
 docker network create "$name" >/dev/null
 docker run -d --name "$name-php" --network "$name" --network-alias php \
+    -e PM_MAX_CHILDREN=1 -e PHP_ENABLED_EXTENSIONS=pdo_mysql -e PHP_MEMORY_LIMIT=96M \
     --user 82:82 -v "$dir/app:/var/www/html:ro" "$image" >/dev/null
 docker run -d --name "$name-nginx" --network "$name" \
     -v "$dir/nginx.conf:/etc/nginx/nginx.conf:ro" "$nginx" >/dev/null
@@ -114,7 +117,9 @@ until docker exec "$name-nginx" wget -qO- http://127.0.0.1:8080/ > "$dir/respons
     [ "$attempt" -lt 30 ] || { docker logs "$name-php"; docker logs "$name-nginx"; exit 1; }
     sleep 1
 done
-test "$(cat "$dir/response")" = fastcgi-ok
+expected='php.ini-production:1:0:96M'
+test "$(cat "$dir/response")" = "$expected"
+test "$(docker exec "$name-php" php /var/www/html/index.php)" = "$expected"
 docker stop -t 10 "$name-php" >/dev/null
 test "$(docker inspect -f '{{.State.ExitCode}}' "$name-php")" = 0
 echo "PHP $version smoke tests passed"
