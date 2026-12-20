@@ -164,9 +164,10 @@ checks the combined multi-architecture manifest, then promotes version tags.
 The highest PHP version in `versions.env` also receives `latest`.
 It also uploads per-platform SBOMs and vulnerability reports and publishes
 per-platform provenance. The vulnerability scan reports findings but does not
-fail the build. Publishing requires a `production` environment with the
-`DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN` secret; configure
-environment protection rules in GitHub if approval is required.
+fail the build. Publishing requires a `DOCKERHUB_USERNAME` variable and a
+`DOCKERHUB_TOKEN` secret. Configure the token as a repository secret or a
+`production` environment secret; an environment secret takes precedence.
+Configure environment protection rules in GitHub if approval is required.
 
 To scan a local image independently, install [Trivy](https://aquasecurity.github.io/trivy/)
 and run:

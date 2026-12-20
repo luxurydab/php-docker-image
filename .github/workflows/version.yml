@@ -9,6 +9,9 @@ on:
       publish:
         required: true
         type: boolean
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: false
 
 jobs:
   build:

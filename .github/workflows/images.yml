@@ -43,6 +43,8 @@ jobs:
       matrix:
         version: ${{ fromJSON(inputs.php_version && inputs.php_version != 'all' && format('["{0}"]', inputs.php_version) || '["8.2","8.3","8.4","8.5"]') }}
     uses: ./.github/workflows/version.yml
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       version: ${{ matrix.version }}
       publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (matrix.version != '8.2' || needs.policy.outputs.publish_82 == 'true') }}
