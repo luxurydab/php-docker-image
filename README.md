@@ -182,6 +182,23 @@ Issues and pull requests are welcome. For changes to image behavior, build and
 run the smoke tests for the affected PHP versions and describe the validation
 performed in the pull request.
 
+### Check staged changes for secrets
+
+Install the [Betterleaks CLI](https://github.com/betterleaks/betterleaks#installation)
+(v2; `brew install betterleaks` on macOS). From the repository root,
+enable the pre-commit hook once per clone:
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+If you already use custom Git hooks, call [the pre-commit hook](.githooks/pre-commit)
+from your existing hook instead of replacing your hooks path.
+Run `.githooks/pre-commit` for the same check manually after `git add`.
+It scans staged changes without contacting credential providers, redacts detected secrets, and blocks the
+commit if it finds a potential leak or cannot run the scan. Remove any
+secret from the staged changes and re-stage the fix before retrying.
+
 ## License
 
 [MIT](LICENSE)
