@@ -167,7 +167,7 @@ branch pushes, scheduled runs, and manual dispatches can publish after both
 platforms pass. Before promotion, the workflow checks that the PHP and Alpine
 releases match across both tested platform images.
 
-On pushes to `main` and daily scheduled runs, CI compares each published PHP
+On pushes to `main` and hourly scheduled runs, CI compares each published PHP
 minor tag's OCI index annotations (`org.opencontainers.image.revision` and
 `org.opencontainers.image.base.digest`) with the Git commit and current PHP
 base image digest. It skips the build only when both match. Missing tags or
