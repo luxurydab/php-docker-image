@@ -166,7 +166,17 @@ revision supersedes only that PR's tests, not another PR or release. Default
 branch pushes, scheduled runs, and manual dispatches can publish after both
 platforms pass. Before promotion, the workflow checks that the PHP and Alpine
 releases match across both tested platform images.
-Daily builds pick up Alpine package updates even when the PHP image is unchanged.
+
+On pushes to `main` and daily scheduled runs, CI compares each published PHP
+minor tag's OCI index annotations (`org.opencontainers.image.revision` and
+`org.opencontainers.image.base.digest`) with the Git commit and current PHP
+base image digest. It skips the build only when both match. Missing tags or
+annotations trigger a build. Both architectures use the same pinned base digest.
+
+Use **Run workflow** with **All** or a single PHP version to force a rebuild
+without checking published tags. This also picks up Composer or Alpine package
+updates when neither the PHP base nor the repository has changed. The PHP 8.2
+publication cutoff still applies.
 
 For each version, the workflow pushes tested platform images to staging tags,
 checks the combined multi-architecture manifest, then promotes version tags.

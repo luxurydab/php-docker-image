@@ -14,8 +14,63 @@ on:
         required: false
 
 jobs:
+  resolve:
+    name: Check PHP base image and revision
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    outputs:
+      build: ${{ steps.versions.outputs.build }}
+      digest: ${{ steps.versions.outputs.digest }}
+      composer: ${{ steps.versions.outputs.composer }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Select base images
+        id: versions
+        env:
+          VERSION: ${{ inputs.version }}
+          CHECK_PUBLISHED: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+        run: |
+          set -eu
+          . ./versions.env
+          case "$VERSION" in
+            8.2) base=$PHP_8_2_IMAGE ;;
+            8.3) base=$PHP_8_3_IMAGE ;;
+            8.4) base=$PHP_8_4_IMAGE ;;
+            8.5) base=$PHP_8_5_IMAGE ;;
+            8.6) base=$PHP_8_6_IMAGE ;;
+            *) echo "Unsupported PHP version: $VERSION" >&2; exit 1 ;;
+          esac
+          digest=$(docker buildx imagetools inspect "$base" --format '{{.Manifest.Digest}}')
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid PHP base digest: $digest" >&2; exit 1
+          fi
+          if [ "$CHECK_PUBLISHED" = true ]; then
+            tag="luxurydab/php:$VERSION"
+            if docker buildx imagetools inspect "$tag" --raw > manifest.json 2> inspect.err; then
+              unchanged=$(jq -r --arg revision "$GITHUB_SHA" --arg digest "$digest" '
+                .annotations["org.opencontainers.image.revision"] == $revision and
+                .annotations["org.opencontainers.image.base.digest"] == $digest
+              ' manifest.json)
+              if [ "$unchanged" = true ]; then
+                echo "Skipping PHP $VERSION: revision and base digest unchanged"
+                echo "build=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            elif ! grep -Fq "$tag: not found" inspect.err; then
+              cat inspect.err >&2
+              exit 1
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "composer=$COMPOSER_IMAGE" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build Alpine image (${{ matrix.arch }})
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
     permissions:
       contents: read
     strategy:
@@ -29,22 +84,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Select base images
-        id: versions
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          . ./versions.env
-          case "$VERSION" in
-            8.2) base=$PHP_8_2_IMAGE ;;
-            8.3) base=$PHP_8_3_IMAGE ;;
-            8.4) base=$PHP_8_4_IMAGE ;;
-            8.5) base=$PHP_8_5_IMAGE ;;
-            8.6) base=$PHP_8_6_IMAGE ;;
-            *) echo "Unsupported PHP version: $VERSION" >&2; exit 1 ;;
-          esac
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "composer=$COMPOSER_IMAGE" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/build-push-action@v7.4.0
         with:
@@ -55,8 +94,8 @@ jobs:
           pull: true
           no-cache: true
           build-args: |
-            PHP_IMAGE=${{ steps.versions.outputs.base }}
-            COMPOSER_IMAGE=${{ steps.versions.outputs.composer }}
+            PHP_IMAGE=php@${{ needs.resolve.outputs.digest }}
+            COMPOSER_IMAGE=${{ needs.resolve.outputs.composer }}
       - name: Test image
         env:
           VERSION: ${{ inputs.version }}
@@ -133,6 +172,7 @@ jobs:
             vulnerabilities.txt
 
   push-platform:
+    name: Push Alpine image to Docker Hub (${{ matrix.arch }})
     if: inputs.publish
     needs: build
     environment: production
@@ -185,7 +225,7 @@ jobs:
 
   promote:
     if: inputs.publish
-    needs: push-platform
+    needs: [resolve, push-platform]
     environment: production
     permissions:
       contents: read
@@ -204,6 +244,7 @@ jobs:
       - name: Assemble, verify and promote
         env:
           VERSION: ${{ inputs.version }}
+          BASE_DIGEST: ${{ needs.resolve.outputs.digest }}
         run: |
           set -eu
           # A production approval can outlive the build's eligibility check.
@@ -227,9 +268,16 @@ jobs:
           image=docker.io/luxurydab/php
           staging_tag="$image:staging-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$VERSION"
           docker buildx imagetools create -t "$staging_tag" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.base.digest=$BASE_DIGEST" \
             "$image@$(cat "$amd/digest")" "$image@$(cat "$arm/digest")"
           docker buildx imagetools inspect "$staging_tag" --raw | jq -e \
-            '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | (index("amd64") != null and index("arm64") != null)' >/dev/null
+            --arg revision "$GITHUB_SHA" --arg digest "$BASE_DIGEST" '
+              .annotations["org.opencontainers.image.revision"] == $revision and
+              .annotations["org.opencontainers.image.base.digest"] == $digest and
+              ([.manifests[] | select(.platform.os == "linux") | .platform.architecture]
+                | index("amd64") != null and index("arm64") != null)
+            ' >/dev/null
           digest=$(docker buildx imagetools inspect "$staging_tag" --format '{{json .Manifest}}' | jq -er .digest)
           latest=$(sed -n 's/^PHP_\([0-9][0-9]*\)_\([0-9][0-9]*\)_IMAGE=.*/\1.\2/p' versions.env | sort -V | tail -n 1)
           if [ -z "$latest" ]; then

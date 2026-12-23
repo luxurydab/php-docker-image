@@ -9,10 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       php_version:
-        description: PHP version
+        description: PHP version to build
         type: choice
-        default: all
-        options: [all, '8.2', '8.3', '8.4', '8.5', '8.6']
+        required: true
+        default: All
+        options: [All, PHP 8.2, PHP 8.3, PHP 8.4, PHP 8.5, PHP 8.6]
 
 permissions:
   contents: read
@@ -26,8 +27,18 @@ jobs:
       contents: read
     outputs:
       publish_82: ${{ steps.cutoff.outputs.publish_82 }}
+      versions: ${{ steps.select.outputs.versions }}
     steps:
       - uses: actions/checkout@v7.0.1
+      - id: select
+        env:
+          SELECTED: ${{ inputs.php_version || 'All' }}
+        run: |
+          versions=$(sed -n 's/^PHP_\([0-9][0-9]*\)_\([0-9][0-9]*\)_IMAGE=.*/\1.\2/p' versions.env |
+            jq -Rsc -e --arg selected "$SELECTED" '
+              split("\n") | map(select(length > 0 and ($selected == "All" or "PHP \(.)" == $selected)))
+              | if length == 0 then error("No matching PHP version") else . end')
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
       - id: cutoff
         run: |
           eligible=$(sh .github/release-eligible.sh 8.2 "$(date -u +%F)")
@@ -42,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(inputs.php_version && inputs.php_version != 'all' && format('["{0}"]', inputs.php_version) || '["8.2","8.3","8.4","8.5","8.6"]') }}
+        version: ${{ fromJSON(needs.prepare.outputs.versions) }}
     uses: ./.github/workflows/version.yml
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
