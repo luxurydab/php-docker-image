@@ -39,6 +39,7 @@ jobs:
             8.3) base=$PHP_8_3_IMAGE ;;
             8.4) base=$PHP_8_4_IMAGE ;;
             8.5) base=$PHP_8_5_IMAGE ;;
+            8.6) base=$PHP_8_6_IMAGE ;;
             *) echo "Unsupported PHP version: $VERSION" >&2; exit 1 ;;
           esac
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -51,12 +52,10 @@ jobs:
           load: true
           tags: local/php:test
           pull: true
-          no-cache: ${{ github.event_name == 'schedule' }}
+          no-cache: true
           build-args: |
             PHP_IMAGE=${{ steps.versions.outputs.base }}
             COMPOSER_IMAGE=${{ steps.versions.outputs.composer }}
-          cache-from: type=gha,scope=php-${{ inputs.version }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=php-${{ inputs.version }}-${{ matrix.arch }}
       - name: Test image
         env:
           VERSION: ${{ inputs.version }}
@@ -89,7 +88,9 @@ jobs:
           format: cyclonedx
           output: sbom.json
           exit-code: '0'
-      - uses: aquasecurity/trivy-action@v0.36.0
+      - name: Scan image with Trivy
+        id: trivy
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           version: v0.76.2
           image-ref: local/php:test
@@ -97,6 +98,32 @@ jobs:
           output: vulnerabilities.txt
           exit-code: '0'
           skip-setup-trivy: true
+      - name: Summarize Trivy scan
+        if: ${{ !cancelled() && (steps.trivy.outcome == 'success' || steps.trivy.outcome == 'failure') }}
+        env:
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+          OUTCOME: ${{ steps.trivy.outcome }}
+        run: |
+          {
+            echo "### Trivy: PHP $VERSION / linux/$ARCH"
+            echo
+            if [ "$OUTCOME" = failure ]; then
+              echo "Trivy scan failed. Check the scan logs."
+            elif [ ! -s vulnerabilities.txt ]; then
+              echo "Trivy produced no report. Check the scan logs."
+            else
+              echo '```text'
+              # Leave room for Markdown within GitHub's 1 MiB step summary limit.
+              if [ "$(wc -c < vulnerabilities.txt)" -gt 1000000 ]; then
+                head -c 1000000 vulnerabilities.txt | sed '$d'
+                echo "Report truncated. See the reports-$VERSION-$ARCH artifact for the full report."
+              else
+                cat vulnerabilities.txt
+              fi
+              printf '\n```\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: reports-${{ inputs.version }}-${{ matrix.arch }}

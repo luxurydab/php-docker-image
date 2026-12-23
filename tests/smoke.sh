@@ -26,7 +26,12 @@ test "$(run php -r 'echo (int) ini_get("opcache.enable");')" = 1
 docker run --rm -e 'PHP_ENABLED_EXTENSIONS=apcu gd gmp intl pdo_mysql pdo_pgsql redis sodium xdebug' \
     "$image" php -m > "$dir/modules"
 grep -Fxi xdebug "$dir/modules" >/dev/null
-! grep -Fx 'Zend OPcache' "$dir/modules" >/dev/null || test "$version" = 8.5
+case "$version" in
+    8.5|8.6) grep -Fx 'Zend OPcache' "$dir/modules" >/dev/null ;;
+    *) if grep -Fx 'Zend OPcache' "$dir/modules" >/dev/null; then
+        echo 'unexpected OPcache module' >&2; exit 1
+    fi ;;
+esac
 test "$(docker run --rm -e PHP_ENABLED_EXTENSIONS=xdebug -e XDEBUG_MODE=off "$image" \
     php -r 'echo (int) ini_get("opcache.enable");')" = 0
 

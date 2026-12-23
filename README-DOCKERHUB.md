@@ -11,13 +11,15 @@ It includes [Composer](https://getcomposer.org/) and configurable PHP extensions
 
 ## Tags
 
-PHP versions `8.2`, `8.3`, `8.4`, and `8.5` are available with these tag
+PHP versions `8.2`, `8.3`, `8.4`, `8.5`, and `8.6` are available with these tag
 formats:
 
 - `X.Y` and `X.Y.Z`, for example `8.5` and a specific PHP 8.5 patch release
 - `latest`, the latest successful build of the newest PHP version
 
 Builds use the current official Alpine-based PHP image for each minor version.
+Each build upgrades installed packages, including BusyBox, to the latest
+versions available for that Alpine release.
 The `X.Y.Z` tags reflect the PHP release in the official PHP images.
 
 PHP 8.2 tags are archived starting 2027-01-01 UTC, after upstream security
@@ -82,6 +84,8 @@ Additional installed extensions are `amqp`, `bcmath`, `exif`, `ldap`,
 also provides built-in extensions, including PDO. Run `php -m` in the image to
 see the extensions enabled for a given configuration.
 
+PHP 8.6 uses Xdebug 3.6.0alpha1. Earlier PHP versions use stable Xdebug 3.5.
+
 Set `PHP_ENABLED_EXTENSIONS` to replace the default list with space-separated
 extension names:
 
@@ -92,7 +96,7 @@ docker run --rm \
 ```
 
 An unavailable requested extension causes startup to fail. Built-in extensions
-cannot be unloaded. PHP 8.5's built-in OPcache remains loaded, but
+cannot be unloaded. On PHP 8.5 and newer, built-in OPcache remains loaded, but
 `opcache.enable` is turned off when it is absent from the selected list.
 When OPcache is enabled, `opcache.validate_timestamps` is off; restart PHP-FPM
 after deploying changed PHP files.

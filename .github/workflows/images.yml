@@ -12,7 +12,7 @@ on:
         description: PHP version
         type: choice
         default: all
-        options: [all, '8.2', '8.3', '8.4', '8.5']
+        options: [all, '8.2', '8.3', '8.4', '8.5', '8.6']
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ permissions:
   attestations: write
 
 jobs:
-  policy:
+  prepare:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -34,17 +34,18 @@ jobs:
           echo "publish_82=$eligible" >> "$GITHUB_OUTPUT"
 
   version:
-    needs: policy
+    name: PHP ${{ matrix.version }}
+    needs: prepare
     concurrency:
       group: php-${{ github.repository }}-${{ matrix.version }}-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'release') || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(inputs.php_version && inputs.php_version != 'all' && format('["{0}"]', inputs.php_version) || '["8.2","8.3","8.4","8.5"]') }}
+        version: ${{ fromJSON(inputs.php_version && inputs.php_version != 'all' && format('["{0}"]', inputs.php_version) || '["8.2","8.3","8.4","8.5","8.6"]') }}
     uses: ./.github/workflows/version.yml
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       version: ${{ matrix.version }}
-      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (matrix.version != '8.2' || needs.policy.outputs.publish_82 == 'true') }}
+      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (matrix.version != '8.2' || needs.prepare.outputs.publish_82 == 'true') }}

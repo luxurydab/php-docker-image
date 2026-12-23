@@ -2,7 +2,7 @@
 
 An Alpine-based PHP-FPM image with Composer and configurable extensions. Built from the
 [official PHP image](https://hub.docker.com/_/php) for `linux/amd64` and
-`linux/arm64`. Supported PHP minor versions are 8.2, 8.3, 8.4 and 8.5.
+`linux/arm64`. Supported PHP minor versions are 8.2, 8.3, 8.4, 8.5 and 8.6.
 
 The image is not yet released; the published tags below describe the intended
 workflow output.
@@ -81,7 +81,7 @@ Additional installed extensions include `amqp`, `bcmath`, `exif`, `ldap`,
 `memcached`, `mongodb`, `mysqli`, `soap`, `sockets`, `xdebug`, `yaml`, and `zip`. PHP
 also provides built-in extensions. Use `PHP_ENABLED_EXTENSIONS` to select
 installed extensions explicitly. Built-in extensions cannot be unloaded.
-PHP 8.5's built-in OPcache is an exception: omitting it from the list sets
+On PHP 8.5 and newer, OPcache is built in: omitting it from the list sets
 `opcache.enable=0` instead.
 
 When OPcache is enabled, `opcache.validate_timestamps` is off; restart PHP-FPM
@@ -107,7 +107,7 @@ After publication, the intended tags for each supported PHP version are:
 - Minor version: `X.Y`
 - Full PHP release: `X.Y.Z`
 - `latest`: the latest successful build of the newest supported PHP version
-  (currently `8.5`)
+  (currently `8.6`)
 
 Tags are mutable. For reproducible deployments, use a published
 manifest digest:
@@ -126,8 +126,8 @@ tests remain available. See the [PHP support schedule](https://www.php.net/suppo
 Select any version from `versions.env`:
 
 ```sh
-sh build.sh 8.5
-sh tests/smoke.sh local/php:8.5 8.5
+sh build.sh 8.6
+sh tests/smoke.sh local/php:8.6 8.6
 ```
 
 Pass an optional second argument to `build.sh` to choose another image tag.
@@ -147,7 +147,16 @@ against a publisher release or independent distribution checksum and update
 both pins together. The initial pins were checked against FreeBSD Ports
 `distinfo` (Redis, APCu, AMQP, YAML, Memcached), the MongoDB driver's GitHub
 release asset digest, and the matching archive from xdebug.org.
-Alpine packages are resolved at build time.
+
+PHP 8.6 uses Xdebug 3.6.0alpha1 directly from xdebug.org, pinned to the
+publisher's SHA-256, because Xdebug 3.5 does not support PHP 8.6. The 8.6
+build also restores the removed `zval_dtor` and `XtOffsetOf` aliases when
+compiling YAML 2.3.0 and Memcached 3.4.0, and adapts Memcached's session
+handler to the new `zend_string` save path.
+
+Before compiling extensions, each build upgrades installed packages, including
+BusyBox, to the latest versions available for the base image's Alpine release.
+Both `build.sh` and CI bypass Docker's build cache so the upgrade always runs.
 
 ## CI and publishing
 
@@ -157,14 +166,15 @@ revision supersedes only that PR's tests, not another PR or release. Default
 branch pushes, scheduled runs, and manual dispatches can publish after both
 platforms pass. Before promotion, the workflow checks that the PHP and Alpine
 releases match across both tested platform images.
-Scheduled builds bypass the build cache for Alpine package updates.
+Daily builds pick up Alpine package updates even when the PHP image is unchanged.
 
 For each version, the workflow pushes tested platform images to staging tags,
 checks the combined multi-architecture manifest, then promotes version tags.
 The highest PHP version in `versions.env` also receives `latest`.
-It also uploads per-platform SBOMs and vulnerability reports and publishes
-per-platform provenance. The vulnerability scan reports findings but does not
-fail the build. Publishing requires a `DOCKERHUB_USERNAME` variable and a
+The build summary shows Trivy results for each PHP version and architecture.
+The workflow uploads full vulnerability reports and SBOMs as artifacts and
+publishes per-platform provenance. Findings do not fail the build.
+Publishing requires a `DOCKERHUB_USERNAME` variable and a
 `DOCKERHUB_TOKEN` secret. Configure the token as a repository secret or a
 `production` environment secret; an environment secret takes precedence.
 Configure environment protection rules in GitHub if approval is required.

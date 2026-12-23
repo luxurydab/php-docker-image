@@ -22,7 +22,7 @@ released. See `README.md` for contributor documentation and
   NGINX-to-FPM request.
 - `.github/workflows/` contains the image build, test and publishing workflows.
 
-PHP 8.5 has built-in OPcache; the entrypoint disables it through configuration
+PHP 8.5 and newer have built-in OPcache; the entrypoint disables it through configuration
 when it is not selected. Preserve this distinction when changing extension logic.
 Update both README files when image behavior or supported configuration changes,
 and keep version selection, the manifest and CI consistent when changing versions.
