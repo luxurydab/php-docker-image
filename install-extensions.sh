@@ -56,14 +56,18 @@ install_pecl() {
 install_pecl redis "$REDIS_VERSION" "$REDIS_SHA256"
 install_pecl apcu "$APCU_VERSION" "$APCU_SHA256"
 install_pecl amqp "$AMQP_VERSION" "$AMQP_SHA256"
-install_pecl mongodb "$MONGODB_VERSION" "$MONGODB_SHA256"
+case "$php_minor" in
+    7.4|8.0) install_pecl mongodb "$MONGODB_LEGACY_VERSION" "$MONGODB_LEGACY_SHA256" ;;
+    8.1) install_pecl mongodb "$MONGODB_8_1_VERSION" "$MONGODB_8_1_SHA256" ;;
+    *) install_pecl mongodb "$MONGODB_VERSION" "$MONGODB_SHA256" ;;
+esac
 install_pecl yaml "$YAML_VERSION" "$YAML_SHA256"
 install_pecl memcached "$MEMCACHED_VERSION" "$MEMCACHED_SHA256"
-if [ "$php_minor" = 8.6 ]; then
-    install_pecl xdebug "$XDEBUG_8_6_VERSION" "$XDEBUG_8_6_SHA256" https://xdebug.org/files
-else
-    install_pecl xdebug "$XDEBUG_VERSION" "$XDEBUG_SHA256"
-fi
+case "$php_minor" in
+    7.4) install_pecl xdebug "$XDEBUG_7_4_VERSION" "$XDEBUG_7_4_SHA256" ;;
+    8.6) install_pecl xdebug "$XDEBUG_8_6_VERSION" "$XDEBUG_8_6_SHA256" https://xdebug.org/files ;;
+    *) install_pecl xdebug "$XDEBUG_VERSION" "$XDEBUG_SHA256" ;;
+esac
 
 for extension in bcmath exif gd gmp intl ldap mysqli opcache pdo_mysql pdo_pgsql soap sockets zip sodium; do
     rm -f "$PHP_INI_DIR/conf.d/docker-php-ext-$extension.ini"

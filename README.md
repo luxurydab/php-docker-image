@@ -4,6 +4,10 @@ An Alpine-based PHP-FPM image with Composer and configurable extensions. Built f
 [official PHP image](https://hub.docker.com/_/php) for `linux/amd64` and
 `linux/arm64`. Supported PHP minor versions are 8.2, 8.3, 8.4, 8.5 and 8.6.
 
+Unsupported PHP 7.4.33, 8.0.30 and 8.1.34 are available for migration testing
+only. These releases no longer receive upstream security fixes. Avoid using
+them in production.
+
 The image is not yet released; the published tags below describe the intended
 workflow output.
 
@@ -116,10 +120,7 @@ manifest digest:
 luxurydab/php@sha256:<published-manifest-digest>
 ```
 
-PHP 8.2 reaches upstream security end of life on 2026-12-31. Starting
-2027-01-01 UTC its existing tags are archived: they remain pullable, but
-CI no longer updates them, including on manual runs. Local builds and CI
-tests remain available. See the [PHP support schedule](https://www.php.net/supported-versions.php).
+CI publishes through the final day of [PHP security support](https://www.php.net/supported-versions.php) for each branch. Existing tags remain pullable but receive no further updates.
 
 ## Building and testing
 
@@ -138,7 +139,7 @@ The smoke tests exercise extension loading, runtime settings, non-root startup,
 Composer, PHP-FPM and an NGINX-to-FPM request. They require a running Docker
 daemon and use an NGINX Alpine image.
 
-PHP base images use floating minor-version tags, so each build pulls the latest
+Supported PHP base images use floating minor-version tags, so each build pulls the latest
 available upstream patch release and the Alpine version provided by the official
 PHP image. The Composer 2 image also floats. Each PECL extension is pinned by
 version and SHA-256 in `versions.env`. The build verifies the downloaded archive
@@ -147,6 +148,10 @@ against a publisher release or independent distribution checksum and update
 both pins together. The initial pins were checked against FreeBSD Ports
 `distinfo` (Redis, APCu, AMQP, YAML, Memcached), the MongoDB driver's GitHub
 release asset digest, and the matching archive from xdebug.org.
+
+Legacy builds use exact PHP patch tags. Select the minor version locally
+(for example, `sh build.sh 7.4`). PHP 7.4 and 8.0 use MongoDB 1.20.1;
+PHP 8.1 uses MongoDB 2.4.1. PHP 7.4 uses Xdebug 3.1.6.
 
 PHP 8.6 uses Xdebug 3.6.0alpha1 directly from xdebug.org, pinned to the
 publisher's SHA-256, because Xdebug 3.5 does not support PHP 8.6. The 8.6
@@ -173,9 +178,13 @@ minor tag's OCI index annotations (`org.opencontainers.image.revision` and
 base image digest. It skips the build only when both match. Missing tags or
 annotations trigger a build. Both architectures use the same pinned base digest.
 
+PHP 7.4, 8.0 and 8.1 are excluded from pull requests, pushes, schedules and
+**All**. To publish a legacy image once, use **Run workflow** on `main` and
+select that specific PHP version. Selecting it again explicitly rebuilds it.
+
 Use **Run workflow** with **All** or a single PHP version to force a rebuild
 without checking published tags. This also picks up Composer or Alpine package
-updates when neither the PHP base nor the repository has changed. The PHP 8.2
+updates when neither the PHP base nor the repository has changed. Each branch's
 publication cutoff still applies.
 
 For each version, the workflow pushes tested platform images to staging tags,

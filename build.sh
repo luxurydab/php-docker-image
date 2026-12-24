@@ -4,6 +4,9 @@ cd "$(dirname "$0")"
 . ./versions.env
 version=${1:?usage: sh build.sh PHP_MINOR [IMAGE_TAG]}
 case "$version" in
+    7.4) base=$PHP_7_4_IMAGE ;;
+    8.0) base=$PHP_8_0_IMAGE ;;
+    8.1) base=$PHP_8_1_IMAGE ;;
     8.2) base=$PHP_8_2_IMAGE ;;
     8.3) base=$PHP_8_3_IMAGE ;;
     8.4) base=$PHP_8_4_IMAGE ;;

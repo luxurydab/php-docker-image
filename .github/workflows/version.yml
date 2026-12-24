@@ -35,6 +35,9 @@ jobs:
           set -eu
           . ./versions.env
           case "$VERSION" in
+            7.4) base=$PHP_7_4_IMAGE ;;
+            8.0) base=$PHP_8_0_IMAGE ;;
+            8.1) base=$PHP_8_1_IMAGE ;;
             8.2) base=$PHP_8_2_IMAGE ;;
             8.3) base=$PHP_8_3_IMAGE ;;
             8.4) base=$PHP_8_4_IMAGE ;;
@@ -245,10 +248,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           BASE_DIGEST: ${{ needs.resolve.outputs.digest }}
+          SELECTED: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.php_version || 'All' }}
         run: |
           set -eu
           # A production approval can outlive the build's eligibility check.
-          eligible=$(sh .github/release-eligible.sh "$VERSION" "$(date -u +%F)")
+          eligible=$(sh .github/release-eligible.sh "$VERSION" "$(date -u +%F)" "$SELECTED")
           if [ "$eligible" != true ]; then
             echo "PHP $VERSION is archived; leaving published tags unchanged"
             exit 0

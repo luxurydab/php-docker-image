@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       php_version:
-        description: PHP version to build
+        description: PHP version to build (All excludes unsupported PHP 7.4, 8.0 and 8.1)
         type: choice
         required: true
         default: All
-        options: [All, PHP 8.2, PHP 8.3, PHP 8.4, PHP 8.5, PHP 8.6]
+        options: [All, PHP 7.4, PHP 8.0, PHP 8.1, PHP 8.2, PHP 8.3, PHP 8.4, PHP 8.5, PHP 8.6]
 
 permissions:
   contents: read
@@ -26,23 +26,26 @@ jobs:
     permissions:
       contents: read
     outputs:
-      publish_82: ${{ steps.cutoff.outputs.publish_82 }}
       versions: ${{ steps.select.outputs.versions }}
     steps:
       - uses: actions/checkout@v7.0.1
       - id: select
         env:
-          SELECTED: ${{ inputs.php_version || 'All' }}
+          SELECTED: ${{ github.event_name == 'workflow_dispatch' && inputs.php_version || 'All' }}
         run: |
+          set -o pipefail
+          today=$(date -u +%F)
           versions=$(sed -n 's/^PHP_\([0-9][0-9]*\)_\([0-9][0-9]*\)_IMAGE=.*/\1.\2/p' versions.env |
-            jq -Rsc -e --arg selected "$SELECTED" '
-              split("\n") | map(select(length > 0 and ($selected == "All" or "PHP \(.)" == $selected)))
-              | if length == 0 then error("No matching PHP version") else . end')
+            while read -r version; do
+              if [ "$SELECTED" != All ] && [ "$SELECTED" != "PHP $version" ]; then continue; fi
+              case "$SELECTED:$version" in
+                All:7.4|All:8.0|All:8.1) continue ;;
+              esac
+              # Archived branches still receive CI tests, but not releases.
+              eligible=$(sh .github/release-eligible.sh "$version" "$today" "$SELECTED") || exit 1
+              jq -n --arg version "$version" --argjson publish "$eligible" '{version: $version, publish: $publish}'
+            done | jq -sce 'if length == 0 then error("No matching PHP version") else . end')
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
-      - id: cutoff
-        run: |
-          eligible=$(sh .github/release-eligible.sh 8.2 "$(date -u +%F)")
-          echo "publish_82=$eligible" >> "$GITHUB_OUTPUT"
 
   version:
     name: PHP ${{ matrix.version }}
@@ -53,10 +56,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(needs.prepare.outputs.versions) }}
+        include: ${{ fromJSON(needs.prepare.outputs.versions) }}
     uses: ./.github/workflows/version.yml
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       version: ${{ matrix.version }}
-      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (matrix.version != '8.2' || needs.prepare.outputs.publish_82 == 'true') }}
+      publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && matrix.publish }}

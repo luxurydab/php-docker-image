@@ -17,13 +17,18 @@ formats:
 - `X.Y` and `X.Y.Z`, for example `8.5` and a specific PHP 8.5 patch release
 - `latest`, the latest successful build of the newest PHP version
 
-Builds use the current official Alpine-based PHP image for each minor version.
+Unsupported legacy tags `7.4` (`7.4.33`), `8.0` (`8.0.30`) and `8.1` (`8.1.34`)
+are built only on explicit request, never on a schedule. These PHP releases
+no longer receive upstream security fixes. Use them only for migration testing,
+not production.
+
+Supported builds use the current official Alpine-based PHP image for each minor version.
 Each build upgrades installed packages, including BusyBox, to the latest
 versions available for that Alpine release.
 The `X.Y.Z` tags reflect the PHP release in the official PHP images.
 
-PHP 8.2 tags are archived starting 2027-01-01 UTC, after upstream security
-support ends. Existing tags remain pullable but receive no further updates.
+Tags are archived after [PHP security support](https://www.php.net/supported-versions.php). Archived tags remain
+pullable but receive no further updates.
 
 Tags are mutable. For a reproducible deployment, pin a published manifest
 digest:
@@ -84,7 +89,9 @@ Additional installed extensions are `amqp`, `bcmath`, `exif`, `ldap`,
 also provides built-in extensions, including PDO. Run `php -m` in the image to
 see the extensions enabled for a given configuration.
 
-PHP 8.6 uses Xdebug 3.6.0alpha1. Earlier PHP versions use stable Xdebug 3.5.
+PHP 8.6 uses Xdebug 3.6.0alpha1, PHP 7.4 uses Xdebug 3.1.6 and PHP 8.0
+through 8.5 use Xdebug 3.5. PHP 7.4 and 8.0 use MongoDB 1.20.1; PHP 8.1
+uses MongoDB 2.4.1.
 
 Set `PHP_ENABLED_EXTENSIONS` to replace the default list with space-separated
 extension names:

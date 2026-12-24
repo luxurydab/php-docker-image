@@ -15,6 +15,11 @@ trap cleanup EXIT HUP INT TERM
 
 run() { docker run --rm "$image" "$@"; }
 test "$(run php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')" = "$version"
+case "$version" in
+    7.4) test "$(run php -r 'echo PHP_VERSION;')" = 7.4.33 ;;
+    8.0) test "$(run php -r 'echo PHP_VERSION;')" = 8.0.30 ;;
+    8.1) test "$(run php -r 'echo PHP_VERSION;')" = 8.1.34 ;;
+esac
 test "$(run php -r 'echo basename(php_ini_loaded_file());')" = php.ini-production
 run php -m > "$dir/modules" 2> "$dir/stderr"
 test ! -s "$dir/stderr"
